@@ -44,10 +44,10 @@ Arguments:
         positions to stderr.
 
 Known limitations:
-    1. Blank lines end the current table. If a PDF contains blank lines
-       inside a table, any rows following such a blank are silently
-       dropped. There is no generic way to distinguish a blank that ends the
-       table from one that appears inside it.
+    1. Tables must be followed by at least two consecutive blank lines.
+       A single blank line is treated as part of the table, so PDFs
+       that use only one blank line after a table will cause the
+       following content to be absorbed as spurious rows.
     2. When --merge-tables is used, column positions for continuation rows
        are inferred from the first header found on the continuation page,
        which belongs to a different table. Since pdftotext may render
@@ -272,9 +272,12 @@ def parse_tables(
 
     Scans the text line by line. A match against ``header_pattern`` starts a
     new table and defines its column starts. Subsequent lines become data
-    rows, sliced at those column starts. A table ends at a blank line, at the
-    next header match, at a line matching ``end_pattern``, or (when
-    ``merge_tables`` is False) at a page break.
+    rows, sliced at those column starts. A table ends at two or more
+    consecutive blank lines, at the next header match, at a line matching
+    ``end_pattern``, or (when ``merge_tables`` is False) at a page break.
+    A single blank line inside a table is tolerated. Two or more
+    consecutive blank lines end the table. PDFs must use at least two
+    blank lines after each table for correct extraction.
 
     Args:
         text: Output of pdftotext -layout.
@@ -301,6 +304,7 @@ def parse_tables(
     unmerged_count = 0
     current_table = None
     current_cols = None
+    pending_blank = False
     # pdftotext emits \n before each \f, so splitting on "\n\f"
     # avoids a spurious trailing blank line per page that would
     # falsely close an open table. If a PDF ever omits the \n
@@ -315,6 +319,7 @@ def parse_tables(
         # page_break_pattern until the first line that looks like
         # data.
         if page_offset > 0:
+            pending_blank = False
             if not merge_tables and current_table is not None:
                 tables.append(current_table)
                 current_table = None
@@ -378,21 +383,31 @@ def parse_tables(
                     "rows": [header_cells],
                 }
                 current_cols = col_starts
+                pending_blank = False
                 continue
 
             if current_table is None:
                 continue
 
             if is_blank_line(line):
-                tables.append(current_table)
-                current_table = None
-                current_cols = None
+                if pending_blank:
+                    # 2+ consecutive blanks -> close table
+                    tables.append(current_table)
+                    current_table = None
+                    current_cols = None
+                    pending_blank = False
+                else:
+                    pending_blank = True
                 continue
+
+            if pending_blank:
+                pending_blank = False
 
             if end_pattern is not None and end_pattern.search(line):
                 tables.append(current_table)
                 current_table = None
                 current_cols = None
+                pending_blank = False
                 continue
 
             cells = slice_row(line, current_cols)
