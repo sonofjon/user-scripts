@@ -1,0 +1,8 @@
+- Can we use looks like table row method instead of pre-scan to detect and
+  merge continuation rows into table from previous page? Probably not
+  because we also need to determine column positions, not just detect
+  rows. But again, if no other table is on the continuation page, column
+  positions should be the same as on previous page. Also if reason no next
+  table header is found is due to lots of body text following continuation
+  table, using looks like table row is useful to make sure we only add table
+  rows and not body text.
